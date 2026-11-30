@@ -54,6 +54,35 @@ xcopy /E /I /Y dist ..\Web-project_cloud_cost_RIP_backend_2026\bundle      # Win
 
 HTTPS: если в корне проекта лежат `cert.crt` и `cert.key` (`mkcert create-cert --domains localhost,127.0.0.1,<IP ноутбука>`), сервер работает по `https://`. Ключи в git не попадают (`.gitignore`). Пути можно задать переменными `TLS_CERT`, `TLS_KEY`, папку bundle — `BUNDLE_DIR`.
 
+## Доп. задание «Индексы в БД»: ветка `index-pagination`
+
+**1. 200 000 маршрутизаторов.** Команда `cmd/seed` добавляет в `provider_routers` случайные записи (97 % опубликованы, 3 % удалены; пропускная способность 100–100 000 Мбит/с с шагом 100, стоимость 20 000–999 000 ₽, изображения и видео из MinIO):
+
+```bash
+docker compose up -d
+go run .                 # один раз: миграции и пользователи; затем Ctrl+C
+go run ./cmd/seed        # 200 000 записей (go run ./cmd/seed -n 150000 — другое количество)
+go run .
+```
+
+**2. Пагинация.** `GET /api/provider_routers?min_bandwidth_mbps=&max_cost_rub=&page=&limit=` возвращает страницу: `data`, `total` (всего по фильтру), `page`, `limit` (1–100, по умолчанию 12), `pages` и `query_ms` — время запросов к БД (COUNT и выборка страницы). Фильтры, COUNT и LIMIT/OFFSET выполняются в PostgreSQL, лайки и создатель подгружаются только для строк страницы.
+
+**3. Индекс.** Плитка фильтрует по `status` и `bandwidth_mbps`, по этим столбцам строится индекс `provider_routers_status_bandwidth_idx`. Скрипт `db/indexes.sql` (выполнять в Adminer): удалить индекс → `EXPLAIN ANALYZE` (Seq Scan) → создать индекс → `EXPLAIN ANALYZE` (Index Only Scan). Разницу видно и во фронтенде: под пагинацией показано `query_ms`.
+
+```sql
+DROP INDEX IF EXISTS provider_routers_status_bandwidth_idx;                               -- выключить
+CREATE INDEX provider_routers_status_bandwidth_idx ON provider_routers (status, bandwidth_mbps); -- включить
+```
+
+**4. Лента в Redis.** При загрузке приложения фронтенд вызывает `POST /api/provider_routers/feed/session`: 100 случайных неповторяющихся опубликованных маршрутизаторов сохраняются в Redis списком, номер карточки — позиция в списке. `GET /api/provider_routers/feed?session=…&position=37` — карточка №37 набора (`feed_position`, `feed_size`, `feed_batch` в ответе); после 100-й формируется новый набор из 100. Работает для гостя и для авторизованного пользователя.
+
+```bash
+docker compose exec redis redis-cli -a provider_routers_redis_password --no-auth-warning
+KEYS provider_routers:feed:*
+LRANGE provider_routers:feed:<session> 0 -1      # 100 id карточек набора
+GET provider_routers:feed:<session>:batch        # номер набора
+```
+
 ## Тесты
 
 | Команда | Что проверяет | Нужен Docker |

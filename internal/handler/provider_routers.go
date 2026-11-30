@@ -1,11 +1,15 @@
 package handler
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"mime/multipart"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"provider_routers/internal/ds"
@@ -47,15 +51,17 @@ func (h *Handler) toDraft(item ds.ProviderRouter) serializer.ProviderRouterDraft
 	}
 }
 
-// GetProviderRouters — GET /api/provider_routers?min_bandwidth_mbps=&max_cost_rub=
+// GetProviderRouters — GET /api/provider_routers?min_bandwidth_mbps=&max_cost_rub=&page=&limit=
 //
-//	@Summary		Список маршрутизаторов
-//	@Description	Только опубликованные, фильтры выполняются в БД. is_own = 1, если создатель — текущий пользователь (для гостя 0). Доступно без авторизации.
+//	@Summary		Список маршрутизаторов (страница)
+//	@Description	Только опубликованные, фильтры, COUNT и LIMIT/OFFSET выполняются в БД. Ответ — страница: data, total, page, limit, pages и query_ms — время запросов к БД. is_own = 1, если создатель — текущий пользователь (для гостя 0). Доступно без авторизации.
 //	@Tags			provider_routers
 //	@Produce		json
 //	@Param			min_bandwidth_mbps	query		int	false	"Минимальная пропускная способность, Мбит/с"
 //	@Param			max_cost_rub		query		int	false	"Максимальная стоимость, ₽"
-//	@Success		200					{array}		serializer.ProviderRouterListItem
+//	@Param			page				query		int	false	"Номер страницы, с 1 (по умолчанию 1)"
+//	@Param			limit				query		int	false	"Записей на странице, 1–100 (по умолчанию 12)"
+//	@Success		200					{object}	serializer.ProviderRouterListPage
 //	@Failure		400					{object}	serializer.ErrorResponse
 //	@Security		BearerAuth
 //	@ID				getProviderRouters
@@ -72,7 +78,21 @@ func (h *Handler) GetProviderRouters(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	rows, err := h.repo.ListProviderRouters(filter)
+	page, err := intInRange(r, "page", 1, 1, 1_000_000)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	limit, err := intInRange(r, "limit", 12, 1, 100)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	filter.Limit, filter.Offset = limit, (page-1)*limit
+
+	started := time.Now()
+	rows, total, err := h.repo.ListProviderRouters(filter)
+	queryMs := float64(time.Since(started).Microseconds()) / 1000
 	if err != nil {
 		writeRepositoryError(w, err, nil)
 		return
@@ -92,17 +112,92 @@ func (h *Handler) GetProviderRouters(w http.ResponseWriter, r *http.Request) {
 			PublishedAt:   row.PublishedAt,
 		})
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, serializer.ProviderRouterListPage{
+		Data:    items,
+		Total:   total,
+		Page:    page,
+		Limit:   limit,
+		Pages:   int((total + int64(limit) - 1) / int64(limit)),
+		QueryMs: queryMs,
+	})
+}
+
+// Лента сессии: 100 случайных карточек, хранится в Redis сутки.
+const (
+	feedSize = 100
+	feedTTL  = 24 * time.Hour
+)
+
+// newFeedBatch выбирает 100 случайных опубликованных маршрутизаторов и сохраняет набор в Redis.
+func (h *Handler) newFeedBatch(ctx context.Context, session string, batch int) (int, error) {
+	ids, err := h.repo.RandomPublishedIDs(feedSize)
+	if err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, repository.ErrNotFound
+	}
+	return len(ids), h.feed.SaveFeed(ctx, session, ids, batch, feedTTL)
+}
+
+// CreateProviderRouterFeedSession — POST /api/provider_routers/feed/session
+//
+//	@Summary		Новая лента сессии в Redis
+//	@Description	Формируется при загрузке приложения: 100 случайных неповторяющихся опубликованных маршрутизаторов с порядковыми номерами 1–100 сохраняются в Redis (provider_routers:feed:<session>). Авторизация не нужна.
+//	@Tags			provider_routers
+//	@Produce		json
+//	@Success		201	{object}	serializer.ProviderRouterFeedSession
+//	@Failure		404	{object}	serializer.ErrorResponse
+//	@Failure		503	{object}	serializer.ErrorResponse
+//	@ID				createProviderRouterFeedSession
+//	@Router			/provider_routers/feed/session [post]
+func (h *Handler) CreateProviderRouterFeedSession(w http.ResponseWriter, r *http.Request) {
+	if h.feed == nil {
+		writeError(w, http.StatusServiceUnavailable, "лента в Redis недоступна")
+		return
+	}
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		writeRepositoryError(w, err, nil)
+		return
+	}
+	session := hex.EncodeToString(raw)
+	size, err := h.newFeedBatch(r.Context(), session, 1)
+	if err != nil {
+		writeRepositoryError(w, err, map[error]string{repository.ErrNotFound: "нет опубликованных маршрутизаторов"})
+		return
+	}
+	writeJSON(w, http.StatusCreated, serializer.ProviderRouterFeedSession{Session: session, Size: size, Batch: 1})
+}
+
+// feedSessionID — id карточки ленты сессии с номером position. После последней карточки
+// набора (или если набор истёк) формируется следующий набор из 100 и показывается его первая карточка.
+func (h *Handler) feedSessionID(ctx context.Context, session string, position int) (id uint, pos, size, batch int, err error) {
+	id, size, batch, err = h.feed.FeedID(ctx, session, position)
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+	if id != 0 {
+		return id, position, size, batch, nil
+	}
+	batch++ // просмотрены все 100 или набора нет — новый набор
+	if _, err = h.newFeedBatch(ctx, session, batch); err != nil {
+		return 0, 0, 0, 0, err
+	}
+	id, size, batch, err = h.feed.FeedID(ctx, session, 1)
+	return id, 1, size, batch, err
 }
 
 // GetProviderRouterFeed — GET /api/provider_routers/feed[?id=102[&next=true]]
 //
 //	@Summary		Лента: одна карточка
-//	@Description	Без id — первая опубликованная, с id — эта, с id и next=true — следующая (после последней — первая). is_liked = 1, если текущий пользователь лайкнул (для гостя 0). Доступно без авторизации.
+//	@Description	С session (без id) — карточка с номером position из набора сессии в Redis; после 100-й формируется новый набор. Без id — первая опубликованная, с id — эта, с id и next=true — следующая (после последней — первая). is_liked = 1, если текущий пользователь лайкнул (для гостя 0). Доступно без авторизации.
 //	@Tags			provider_routers
 //	@Produce		json
-//	@Param			id		query		int		false	"Id маршрутизатора"
-//	@Param			next	query		bool	false	"Следующая после id"
+//	@Param			id			query		int		false	"Id маршрутизатора"
+//	@Param			next		query		bool	false	"Следующая после id"
+//	@Param			session		query		string	false	"Лента сессии из Redis (POST /provider_routers/feed/session)"
+//	@Param			position	query		int		false	"Номер карточки в наборе сессии, с 1"
 //	@Success		200		{object}	serializer.ProviderRouterFeedItem
 //	@Failure		400		{object}	serializer.ErrorResponse
 //	@Failure		404		{object}	serializer.ErrorResponse
@@ -134,12 +229,33 @@ func (h *Handler) GetProviderRouterFeed(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "next=true требует параметр id")
 		return
 	}
+	var pos, size, batch int
+	if session := strings.TrimSpace(r.URL.Query().Get("session")); session != "" && id == nil {
+		if h.feed == nil {
+			writeError(w, http.StatusServiceUnavailable, "лента в Redis недоступна")
+			return
+		}
+		position, err := intInRange(r, "position", 1, 1, 1_000_000)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		var feedID uint
+		if feedID, pos, size, batch, err = h.feedSessionID(r.Context(), session, position); err != nil {
+			writeRepositoryError(w, err, map[error]string{repository.ErrNotFound: "нет опубликованных маршрутизаторов"})
+			return
+		}
+		id = &feedID
+	}
 	row, err := h.repo.GetFeedProviderRouter(id, next)
 	if err != nil {
 		writeRepositoryError(w, err, map[error]string{repository.ErrNotFound: "опубликованный маршрутизатор не найден"})
 		return
 	}
 	writeJSON(w, http.StatusOK, serializer.ProviderRouterFeedItem{
+		FeedPosition:  pos,
+		FeedSize:      size,
+		FeedBatch:     batch,
 		ID:            row.ID,
 		Name:          row.Name,
 		Description:   deref(row.Description),

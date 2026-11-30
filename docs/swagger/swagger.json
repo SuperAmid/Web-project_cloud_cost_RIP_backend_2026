@@ -4,7 +4,7 @@
     ],
     "swagger": "2.0",
     "info": {
-        "description": "Маршрутизаторы сети провайдера: список, лента, черновик, публикация, лайки.\nБез авторизации доступно только чтение. Чтобы вызвать методы создателя,\nвыполните вход и нажмите Authorize: Bearer \u003caccess_token\u003e.",
+        "description": "Маршрутизаторы сети провайдера: список, лента, черновик, публикация, лайки.\nБез авторизации доступно только чтение. Чтобы вызвать методы создателя,\nвыполните вход и нажмите Authorize: Bearer <access_token>.",
         "title": "provider_routers API",
         "contact": {},
         "version": "1.0"
@@ -14,7 +14,7 @@
     "paths": {
         "/provider_router_users/login": {
             "post": {
-                "description": "Токен из access_token передаётся в заголовке Authorization: Bearer \u003cтокен\u003e.",
+                "description": "Токен из access_token передаётся в заголовке Authorization: Bearer <токен>.",
                 "consumes": [
                     "application/json"
                 ],
@@ -145,14 +145,14 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Только опубликованные, фильтры выполняются в БД. is_own = 1, если создатель — текущий пользователь (для гостя 0). Доступно без авторизации.",
+                "description": "Только опубликованные, фильтры, COUNT и LIMIT/OFFSET выполняются в БД. Ответ — страница: data, total, page, limit, pages и query_ms — время запросов к БД. is_own = 1, если создатель — текущий пользователь (для гостя 0). Доступно без авторизации.",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "provider_routers"
                 ],
-                "summary": "Список маршрутизаторов",
+                "summary": "Список маршрутизаторов (страница)",
                 "operationId": "getProviderRouters",
                 "parameters": [
                     {
@@ -166,16 +166,25 @@
                         "description": "Максимальная стоимость, ₽",
                         "name": "max_cost_rub",
                         "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Номер страницы, с 1 (по умолчанию 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Записей на странице, 1–100 (по умолчанию 12)",
+                        "name": "limit",
+                        "in": "query"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/serializer.ProviderRouterListItem"
-                            }
+                            "$ref": "#/definitions/serializer.ProviderRouterListPage"
                         }
                     },
                     "400": {
@@ -300,7 +309,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Без id — первая опубликованная, с id — эта, с id и next=true — следующая (после последней — первая). is_liked = 1, если текущий пользователь лайкнул (для гостя 0). Доступно без авторизации.",
+                "description": "С session (без id) — карточка с номером position из набора сессии в Redis; после 100-й формируется новый набор. Без id — первая опубликованная, с id — эта, с id и next=true — следующая (после последней — первая). is_liked = 1, если текущий пользователь лайкнул (для гостя 0). Доступно без авторизации.",
                 "produces": [
                     "application/json"
                 ],
@@ -321,6 +330,18 @@
                         "description": "Следующая после id",
                         "name": "next",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Лента сессии из Redis (POST /provider_routers/feed/session)",
+                        "name": "session",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Номер карточки в наборе сессии, с 1",
+                        "name": "position",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -338,6 +359,45 @@
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/provider_routers/feed/session": {
+            "post": {
+                "description": "Формируется при загрузке приложения: 100 случайных неповторяющихся опубликованных маршрутизаторов с порядковыми номерами 1–100 сохраняются в Redis (provider_routers:feed:<session>). Авторизация не нужна.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "provider_routers"
+                ],
+                "summary": "Новая лента сессии в Redis",
+                "operationId": "createProviderRouterFeedSession",
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.ProviderRouterFeedSession"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/serializer.ErrorResponse"
                         }
@@ -614,6 +674,15 @@
                 "description": {
                     "type": "string"
                 },
+                "feed_batch": {
+                    "type": "integer"
+                },
+                "feed_position": {
+                    "type": "integer"
+                },
+                "feed_size": {
+                    "type": "integer"
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -634,6 +703,23 @@
                 },
                 "video_url": {
                     "type": "string"
+                }
+            }
+        },
+        "serializer.ProviderRouterFeedSession": {
+            "type": "object",
+            "properties": {
+                "batch": {
+                    "description": "номер набора: после просмотра 100 карточек формируется следующий",
+                    "type": "integer"
+                },
+                "session": {
+                    "description": "ключ сессии (без авторизации)",
+                    "type": "string"
+                },
+                "size": {
+                    "description": "карточек в наборе",
+                    "type": "integer"
                 }
             }
         },
@@ -691,6 +777,37 @@
                 },
                 "video_url": {
                     "type": "string"
+                }
+            }
+        },
+        "serializer.ProviderRouterListPage": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.ProviderRouterListItem"
+                    }
+                },
+                "limit": {
+                    "description": "записей на странице",
+                    "type": "integer"
+                },
+                "page": {
+                    "description": "номер страницы, с 1",
+                    "type": "integer"
+                },
+                "pages": {
+                    "description": "всего страниц",
+                    "type": "integer"
+                },
+                "query_ms": {
+                    "description": "время запросов к БД (COUNT и выборка страницы), мс",
+                    "type": "number"
+                },
+                "total": {
+                    "description": "всего записей по фильтру",
+                    "type": "integer"
                 }
             }
         },
@@ -770,7 +887,7 @@
     },
     "securityDefinitions": {
         "BearerAuth": {
-            "description": "Введите: Bearer \u003caccess_token из ответа входа\u003e",
+            "description": "Введите: Bearer <access_token из ответа входа>",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"

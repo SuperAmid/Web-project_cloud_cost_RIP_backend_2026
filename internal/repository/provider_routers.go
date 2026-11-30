@@ -13,9 +13,12 @@ import (
 )
 
 // ProviderRouterFilter — фильтры плитки; nil означает «не фильтровать».
+// Limit и Offset — пагинация (Limit = 0 — без ограничения).
 type ProviderRouterFilter struct {
 	MinBandwidthMbps *int
 	MaxCostRub       *int
+	Limit            int
+	Offset           int
 }
 
 // ProviderRouterPublish — поля, которые создатель заполняет при публикации.
@@ -34,17 +37,41 @@ func (r *Repository) published() *gorm.DB {
 		Order("id")
 }
 
-// ListProviderRouters — плитка; фильтры по полям по теме выполняются в БД.
-func (r *Repository) ListProviderRouters(filter ProviderRouterFilter) ([]ds.ProviderRouter, error) {
-	query := r.published()
+// applyFilter — условия плитки: только опубликованные и фильтры по полям по теме.
+// По этим столбцам построен индекс provider_routers_status_bandwidth_idx (db/indexes.sql).
+func applyFilter(query *gorm.DB, filter ProviderRouterFilter) *gorm.DB {
+	query = query.Where("status = ?", ds.ProviderRouterStatusPublished)
 	if filter.MinBandwidthMbps != nil {
 		query = query.Where("bandwidth_mbps >= ?", *filter.MinBandwidthMbps)
 	}
 	if filter.MaxCostRub != nil {
 		query = query.Where("cost_rub <= ?", *filter.MaxCostRub)
 	}
+	return query
+}
+
+// ListProviderRouters — страница плитки и общее число записей по фильтру.
+// Фильтры, COUNT и LIMIT/OFFSET выполняются в БД; лайки и создатель подгружаются только для страницы.
+func (r *Repository) ListProviderRouters(filter ProviderRouterFilter) ([]ds.ProviderRouter, int64, error) {
+	var total int64
+	if err := applyFilter(r.db.Model(&ds.ProviderRouter{}), filter).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	query := applyFilter(r.db.Model(&ds.ProviderRouter{}).Preload("Likes").Preload("CreatedBy"), filter).Order("id")
+	if filter.Limit > 0 {
+		query = query.Limit(filter.Limit).Offset(filter.Offset)
+	}
 	items := []ds.ProviderRouter{}
-	return items, query.Find(&items).Error
+	return items, total, query.Find(&items).Error
+}
+
+// RandomPublishedIDs — n случайных неповторяющихся id опубликованных маршрутизаторов (для ленты в Redis).
+func (r *Repository) RandomPublishedIDs(n int) ([]uint, error) {
+	ids := []uint{}
+	err := r.db.Model(&ds.ProviderRouter{}).
+		Where("status = ?", ds.ProviderRouterStatusPublished).
+		Order("random()").Limit(n).Pluck("id", &ids).Error
+	return ids, err
 }
 
 // GetFeedProviderRouter возвращает одну запись ленты (First → LIMIT 1):

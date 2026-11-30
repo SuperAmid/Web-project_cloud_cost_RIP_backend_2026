@@ -58,7 +58,7 @@ func main() {
 	// ЛР7 (ветка bundle): кроме API веб-сервис отдаёт собранный фронтенд из папки bundle
 	server := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           api.WithBundle(api.NewRouter(handler.New(repo, repo, tokens, blacklist)), cfg.BundleDir, cfg.MinioEndpoint),
+		Handler:           api.WithBundle(api.NewRouter(handler.New(repo, repo, tokens, blacklist, blacklist)), cfg.BundleDir, cfg.MinioEndpoint),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	// HTTPS, если рядом лежат сертификат и ключ (mkcert create-cert, см. README)

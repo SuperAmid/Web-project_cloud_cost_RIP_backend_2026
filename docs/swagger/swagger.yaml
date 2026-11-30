@@ -1,16 +1,412 @@
+schemes:
+- http
+swagger: '2.0'
+info:
+  description: 'Маршрутизаторы сети провайдера: список, лента, черновик, публикация, лайки.
+
+    Без авторизации доступно только чтение. Чтобы вызвать методы создателя,
+
+    выполните вход и нажмите Authorize: Bearer <access_token>.'
+  title: provider_routers API
+  contact: {}
+  version: '1.0'
+host: localhost:8080
 basePath: /api
+paths:
+  /provider_router_users/login:
+    post:
+      description: 'Токен из access_token передаётся в заголовке Authorization: Bearer <токен>.'
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      tags:
+      - provider_router_users
+      summary: 'Вход: выдача JWT'
+      operationId: loginProviderRouterUser
+      parameters:
+      - description: email и пароль
+        name: body
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.ProviderRouterUserLoginRequest'
+      responses:
+        '200':
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ProviderRouterUserLoginResponse'
+        '400':
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '401':
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+  /provider_router_users/logout:
+    post:
+      security:
+      - BearerAuth: []
+      description: Текущий токен попадает в blacklist Redis до конца срока действия.
+      produces:
+      - application/json
+      tags:
+      - provider_router_users
+      summary: Выход
+      operationId: logoutProviderRouterUser
+      responses:
+        '200':
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.MessageResponse'
+        '401':
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+  /provider_router_users/register:
+    post:
+      description: Пароль хранится как bcrypt-хеш.
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      tags:
+      - provider_router_users
+      summary: Регистрация
+      operationId: registerProviderRouterUser
+      parameters:
+      - description: email, имя, пароль 6–72 байта
+        name: body
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.ProviderRouterUserRegisterRequest'
+      responses:
+        '201':
+          description: Created
+          schema:
+            $ref: '#/definitions/serializer.ProviderRouterUserResponse'
+        '400':
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '409':
+          description: Conflict
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+  /provider_routers:
+    get:
+      security:
+      - BearerAuth: []
+      description: 'Только опубликованные, фильтры, COUNT и LIMIT/OFFSET выполняются в БД. Ответ — страница: data, total, page, limit, pages и query_ms — время запросов к БД. is_own = 1, если создатель — текущий пользователь (для гостя 0). Доступно без авторизации.'
+      produces:
+      - application/json
+      tags:
+      - provider_routers
+      summary: Список маршрутизаторов (страница)
+      operationId: getProviderRouters
+      parameters:
+      - type: integer
+        description: Минимальная пропускная способность, Мбит/с
+        name: min_bandwidth_mbps
+        in: query
+      - type: integer
+        description: Максимальная стоимость, ₽
+        name: max_cost_rub
+        in: query
+      - type: integer
+        description: Номер страницы, с 1 (по умолчанию 1)
+        name: page
+        in: query
+      - type: integer
+        description: Записей на странице, 1–100 (по умолчанию 12)
+        name: limit
+        in: query
+      responses:
+        '200':
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ProviderRouterListPage'
+        '400':
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+    post:
+      security:
+      - BearerAuth: []
+      description: Файлы сохраняются в MinIO под латинскими именами, создатель — пользователь из токена.
+      consumes:
+      - multipart/form-data
+      produces:
+      - application/json
+      tags:
+      - provider_routers
+      summary: Создание черновика с фото и видео
+      operationId: createProviderRouter
+      parameters:
+      - type: string
+        description: Название
+        name: name
+        in: formData
+        required: true
+      - type: file
+        description: 'Фото: jpg, jpeg, png, webp, svg до 10 МБ'
+        name: image
+        in: formData
+        required: true
+      - type: file
+        description: 'Видео: mp4, webm, mov до 50 МБ'
+        name: video
+        in: formData
+        required: true
+      responses:
+        '201':
+          description: Created
+          schema:
+            $ref: '#/definitions/serializer.ProviderRouterDraft'
+        '400':
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '401':
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '409':
+          description: Conflict
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+  /provider_routers/draft:
+    get:
+      security:
+      - BearerAuth: []
+      description: Не более одного черновика у пользователя, id не указывается.
+      produces:
+      - application/json
+      tags:
+      - provider_routers
+      summary: Черновик текущего пользователя
+      operationId: getProviderRouterDraft
+      responses:
+        '200':
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ProviderRouterDraft'
+        '401':
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '404':
+          description: Not Found
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+  /provider_routers/feed:
+    get:
+      security:
+      - BearerAuth: []
+      description: С session (без id) — карточка с номером position из набора сессии в Redis; после 100-й формируется новый набор. Без id — первая опубликованная, с id — эта, с id и next=true — следующая (после последней — первая). is_liked = 1, если текущий пользователь лайкнул (для гостя 0). Доступно без авторизации.
+      produces:
+      - application/json
+      tags:
+      - provider_routers
+      summary: 'Лента: одна карточка'
+      operationId: getProviderRouterFeed
+      parameters:
+      - type: integer
+        description: Id маршрутизатора
+        name: id
+        in: query
+      - type: boolean
+        description: Следующая после id
+        name: next
+        in: query
+      - type: string
+        description: Лента сессии из Redis (POST /provider_routers/feed/session)
+        name: session
+        in: query
+      - type: integer
+        description: Номер карточки в наборе сессии, с 1
+        name: position
+        in: query
+      responses:
+        '200':
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ProviderRouterFeedItem'
+        '400':
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '404':
+          description: Not Found
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '503':
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+  /provider_routers/feed/session:
+    post:
+      description: 'Формируется при загрузке приложения: 100 случайных неповторяющихся опубликованных маршрутизаторов с порядковыми номерами 1–100 сохраняются в Redis (provider_routers:feed:<session>). Авторизация не нужна.'
+      produces:
+      - application/json
+      tags:
+      - provider_routers
+      summary: Новая лента сессии в Redis
+      operationId: createProviderRouterFeedSession
+      responses:
+        '201':
+          description: Created
+          schema:
+            $ref: '#/definitions/serializer.ProviderRouterFeedSession'
+        '404':
+          description: Not Found
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '503':
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+  /provider_routers/{id}:
+    delete:
+      security:
+      - BearerAuth: []
+      description: status = deleted, запись больше не отдаётся клиенту.
+      produces:
+      - application/json
+      tags:
+      - provider_routers
+      summary: Логическое удаление своей записи
+      operationId: deleteProviderRouter
+      parameters:
+      - type: integer
+        description: Id маршрутизатора
+        name: id
+        in: path
+        required: true
+      responses:
+        '200':
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ProviderRouterDraft'
+        '401':
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '403':
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '404':
+          description: Not Found
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+  /provider_routers/{id}/like:
+    post:
+      security:
+      - BearerAuth: []
+      description: like = 1 ставит лайк, 0 снимает.
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      tags:
+      - provider_routers
+      summary: Лайк от текущего пользователя
+      operationId: likeProviderRouter
+      parameters:
+      - type: integer
+        description: Id маршрутизатора
+        name: id
+        in: path
+        required: true
+      - description: 0 или 1
+        name: body
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.ProviderRouterLikeRequest'
+      responses:
+        '200':
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ProviderRouterLikeResponse'
+        '400':
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '401':
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '404':
+          description: Not Found
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+  /provider_routers/{id}/publish:
+    put:
+      security:
+      - BearerAuth: []
+      description: draft → published, published_at ставит сервер. В той же транзакции заполняются описание и два поля по теме.
+      consumes:
+      - application/json
+      produces:
+      - application/json
+      tags:
+      - provider_routers
+      summary: Публикация своего черновика
+      operationId: publishProviderRouter
+      parameters:
+      - type: integer
+        description: Id черновика
+        name: id
+        in: path
+        required: true
+      - description: Описание и поля по теме
+        name: body
+        in: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.ProviderRouterPublishRequest'
+      responses:
+        '200':
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ProviderRouterDraft'
+        '400':
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '401':
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '403':
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '404':
+          description: Not Found
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
+        '409':
+          description: Conflict
+          schema:
+            $ref: '#/definitions/serializer.ErrorResponse'
 definitions:
   serializer.ErrorResponse:
+    type: object
     properties:
       error:
         type: string
-    type: object
   serializer.MessageResponse:
+    type: object
     properties:
       message:
         type: string
-    type: object
   serializer.ProviderRouterDraft:
+    type: object
     properties:
       bandwidth_mbps:
         type: integer
@@ -36,8 +432,8 @@ definitions:
         type: string
       video_url:
         type: string
-    type: object
   serializer.ProviderRouterFeedItem:
+    type: object
     properties:
       bandwidth_mbps:
         type: integer
@@ -47,6 +443,12 @@ definitions:
         type: string
       description:
         type: string
+      feed_batch:
+        type: integer
+      feed_position:
+        type: integer
+      feed_size:
+        type: integer
       id:
         type: integer
       image_url:
@@ -61,13 +463,25 @@ definitions:
         type: string
       video_url:
         type: string
+  serializer.ProviderRouterFeedSession:
     type: object
+    properties:
+      batch:
+        description: 'номер набора: после просмотра 100 карточек формируется следующий'
+        type: integer
+      session:
+        description: ключ сессии (без авторизации)
+        type: string
+      size:
+        description: карточек в наборе
+        type: integer
   serializer.ProviderRouterLikeRequest:
+    type: object
     properties:
       like:
         type: integer
-    type: object
   serializer.ProviderRouterLikeResponse:
+    type: object
     properties:
       is_liked:
         type: integer
@@ -75,8 +489,8 @@ definitions:
         type: integer
       provider_router_id:
         type: integer
-    type: object
   serializer.ProviderRouterListItem:
+    type: object
     properties:
       bandwidth_mbps:
         type: integer
@@ -98,8 +512,30 @@ definitions:
         type: string
       video_url:
         type: string
+  serializer.ProviderRouterListPage:
     type: object
+    properties:
+      data:
+        type: array
+        items:
+          $ref: '#/definitions/serializer.ProviderRouterListItem'
+      limit:
+        description: записей на странице
+        type: integer
+      page:
+        description: номер страницы, с 1
+        type: integer
+      pages:
+        description: всего страниц
+        type: integer
+      query_ms:
+        description: время запросов к БД (COUNT и выборка страницы), мс
+        type: number
+      total:
+        description: всего записей по фильтру
+        type: integer
   serializer.ProviderRouterPublishRequest:
+    type: object
     properties:
       bandwidth_mbps:
         type: integer
@@ -107,29 +543,29 @@ definitions:
         type: integer
       description:
         type: string
-    type: object
   serializer.ProviderRouterUserLoginRequest:
+    type: object
     properties:
       email:
         type: string
       password:
         type: string
-    type: object
   serializer.ProviderRouterUserLoginResponse:
+    type: object
     properties:
       access_token:
         type: string
       expires_in:
         description: секунд до истечения
-        example: 3600
         type: integer
+        example: 3600
       token_type:
-        example: Bearer
         type: string
+        example: Bearer
       user:
         $ref: '#/definitions/serializer.ProviderRouterUserResponse'
-    type: object
   serializer.ProviderRouterUserRegisterRequest:
+    type: object
     properties:
       display_name:
         type: string
@@ -137,8 +573,8 @@ definitions:
         type: string
       password:
         type: string
-    type: object
   serializer.ProviderRouterUserResponse:
+    type: object
     properties:
       display_name:
         type: string
@@ -146,370 +582,9 @@ definitions:
         type: string
       id:
         type: integer
-    type: object
-host: localhost:8080
-info:
-  contact: {}
-  description: |-
-    Маршрутизаторы сети провайдера: список, лента, черновик, публикация, лайки.
-    Без авторизации доступно только чтение. Чтобы вызвать методы создателя,
-    выполните вход и нажмите Authorize: Bearer <access_token>.
-  title: provider_routers API
-  version: "1.0"
-paths:
-  /provider_router_users/login:
-    post:
-      consumes:
-      - application/json
-      description: 'Токен из access_token передаётся в заголовке Authorization: Bearer
-        <токен>.'
-      operationId: loginProviderRouterUser
-      parameters:
-      - description: email и пароль
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/serializer.ProviderRouterUserLoginRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/serializer.ProviderRouterUserLoginResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-      summary: 'Вход: выдача JWT'
-      tags:
-      - provider_router_users
-  /provider_router_users/logout:
-    post:
-      description: Текущий токен попадает в blacklist Redis до конца срока действия.
-      operationId: logoutProviderRouterUser
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/serializer.MessageResponse'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-      security:
-      - BearerAuth: []
-      summary: Выход
-      tags:
-      - provider_router_users
-  /provider_router_users/register:
-    post:
-      consumes:
-      - application/json
-      description: Пароль хранится как bcrypt-хеш.
-      operationId: registerProviderRouterUser
-      parameters:
-      - description: email, имя, пароль 6–72 байта
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/serializer.ProviderRouterUserRegisterRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/serializer.ProviderRouterUserResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-        "409":
-          description: Conflict
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-      summary: Регистрация
-      tags:
-      - provider_router_users
-  /provider_routers:
-    get:
-      description: Только опубликованные, фильтры выполняются в БД. is_own = 1, если
-        создатель — текущий пользователь (для гостя 0). Доступно без авторизации.
-      operationId: getProviderRouters
-      parameters:
-      - description: Минимальная пропускная способность, Мбит/с
-        in: query
-        name: min_bandwidth_mbps
-        type: integer
-      - description: Максимальная стоимость, ₽
-        in: query
-        name: max_cost_rub
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            items:
-              $ref: '#/definitions/serializer.ProviderRouterListItem'
-            type: array
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-      security:
-      - BearerAuth: []
-      summary: Список маршрутизаторов
-      tags:
-      - provider_routers
-    post:
-      consumes:
-      - multipart/form-data
-      description: Файлы сохраняются в MinIO под латинскими именами, создатель — пользователь
-        из токена.
-      operationId: createProviderRouter
-      parameters:
-      - description: Название
-        in: formData
-        name: name
-        required: true
-        type: string
-      - description: 'Фото: jpg, jpeg, png, webp, svg до 10 МБ'
-        in: formData
-        name: image
-        required: true
-        type: file
-      - description: 'Видео: mp4, webm, mov до 50 МБ'
-        in: formData
-        name: video
-        required: true
-        type: file
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/serializer.ProviderRouterDraft'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-        "409":
-          description: Conflict
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-      security:
-      - BearerAuth: []
-      summary: Создание черновика с фото и видео
-      tags:
-      - provider_routers
-  /provider_routers/{id}:
-    delete:
-      description: status = deleted, запись больше не отдаётся клиенту.
-      operationId: deleteProviderRouter
-      parameters:
-      - description: Id маршрутизатора
-        in: path
-        name: id
-        required: true
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/serializer.ProviderRouterDraft'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-        "403":
-          description: Forbidden
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-      security:
-      - BearerAuth: []
-      summary: Логическое удаление своей записи
-      tags:
-      - provider_routers
-  /provider_routers/{id}/like:
-    post:
-      consumes:
-      - application/json
-      description: like = 1 ставит лайк, 0 снимает.
-      operationId: likeProviderRouter
-      parameters:
-      - description: Id маршрутизатора
-        in: path
-        name: id
-        required: true
-        type: integer
-      - description: 0 или 1
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/serializer.ProviderRouterLikeRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/serializer.ProviderRouterLikeResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-      security:
-      - BearerAuth: []
-      summary: Лайк от текущего пользователя
-      tags:
-      - provider_routers
-  /provider_routers/{id}/publish:
-    put:
-      consumes:
-      - application/json
-      description: draft → published, published_at ставит сервер. В той же транзакции
-        заполняются описание и два поля по теме.
-      operationId: publishProviderRouter
-      parameters:
-      - description: Id черновика
-        in: path
-        name: id
-        required: true
-        type: integer
-      - description: Описание и поля по теме
-        in: body
-        name: body
-        required: true
-        schema:
-          $ref: '#/definitions/serializer.ProviderRouterPublishRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/serializer.ProviderRouterDraft'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-        "403":
-          description: Forbidden
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-        "409":
-          description: Conflict
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-      security:
-      - BearerAuth: []
-      summary: Публикация своего черновика
-      tags:
-      - provider_routers
-  /provider_routers/draft:
-    get:
-      description: Не более одного черновика у пользователя, id не указывается.
-      operationId: getProviderRouterDraft
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/serializer.ProviderRouterDraft'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-      security:
-      - BearerAuth: []
-      summary: Черновик текущего пользователя
-      tags:
-      - provider_routers
-  /provider_routers/feed:
-    get:
-      description: Без id — первая опубликованная, с id — эта, с id и next=true —
-        следующая (после последней — первая). is_liked = 1, если текущий пользователь
-        лайкнул (для гостя 0). Доступно без авторизации.
-      operationId: getProviderRouterFeed
-      parameters:
-      - description: Id маршрутизатора
-        in: query
-        name: id
-        type: integer
-      - description: Следующая после id
-        in: query
-        name: next
-        type: boolean
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/serializer.ProviderRouterFeedItem'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/serializer.ErrorResponse'
-      security:
-      - BearerAuth: []
-      summary: 'Лента: одна карточка'
-      tags:
-      - provider_routers
-schemes:
-- http
 securityDefinitions:
   BearerAuth:
     description: 'Введите: Bearer <access_token из ответа входа>'
-    in: header
-    name: Authorization
     type: apiKey
-swagger: "2.0"
+    name: Authorization
+    in: header

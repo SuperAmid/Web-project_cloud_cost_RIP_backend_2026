@@ -21,6 +21,27 @@ type fakeRepo struct {
 	users map[string]ds.ProviderRouterUser
 }
 
+// fakeFeed — лента сессии в памяти вместо Redis.
+type fakeFeed struct {
+	lists   map[string][]uint
+	batches map[string]int
+}
+
+func (f *fakeFeed) SaveFeed(_ context.Context, session string, ids []uint, batch int, _ time.Duration) error {
+	f.lists[session], f.batches[session] = ids, batch
+	return nil
+}
+func (f *fakeFeed) FeedID(_ context.Context, session string, position int) (uint, int, int, error) {
+	ids := f.lists[session]
+	if len(ids) == 0 {
+		return 0, 0, 0, nil
+	}
+	if position < 1 || position > len(ids) {
+		return 0, len(ids), f.batches[session], nil
+	}
+	return ids[position-1], len(ids), f.batches[session], nil
+}
+
 // fakeBlacklist — blacklist токенов в памяти вместо Redis.
 type fakeBlacklist struct{ tokens map[string]string }
 
@@ -37,7 +58,7 @@ func newTestRouter() (http.Handler, *auth.Manager, *fakeBlacklist) {
 	repo := &fakeRepo{users: map[string]ds.ProviderRouterUser{}}
 	tokens := auth.NewManager("test-secret", time.Hour)
 	blacklist := &fakeBlacklist{tokens: map[string]string{}}
-	return NewRouter(handler.New(repo, repo, tokens, blacklist)), tokens, blacklist
+	return NewRouter(handler.New(repo, repo, tokens, blacklist, &fakeFeed{lists: map[string][]uint{}, batches: map[string]int{}})), tokens, blacklist
 }
 
 func do(router http.Handler, method, url, token, contentType string, body *bytes.Buffer) *httptest.ResponseRecorder {
@@ -61,8 +82,15 @@ func (f *fakeRepo) published() ds.ProviderRouter {
 	return ds.ProviderRouter{ID: 101, Name: "Core", Description: &text, BandwidthMbps: &n, CostRub: &n, Status: ds.ProviderRouterStatusPublished, PublishedAt: &now, CreatedByID: 2,
 		Likes: []ds.ProviderRouterLike{{ProviderRouterID: 101, UserID: 1}}, CreatedBy: ds.ProviderRouterUser{ID: 2, DisplayName: "Оператор"}}
 }
-func (f *fakeRepo) ListProviderRouters(repository.ProviderRouterFilter) ([]ds.ProviderRouter, error) {
-	return []ds.ProviderRouter{f.published()}, nil
+func (f *fakeRepo) ListProviderRouters(filter repository.ProviderRouterFilter) ([]ds.ProviderRouter, int64, error) {
+	return []ds.ProviderRouter{f.published()}, 25, nil
+}
+func (f *fakeRepo) RandomPublishedIDs(n int) ([]uint, error) {
+	ids := make([]uint, 0, n)
+	for i := 0; i < n; i++ {
+		ids = append(ids, uint(1000+i))
+	}
+	return ids, nil
 }
 func (f *fakeRepo) GetFeedProviderRouter(id *uint, next bool) (ds.ProviderRouter, error) {
 	if id != nil && *id == 999 {
@@ -230,5 +258,73 @@ func TestSwagger(t *testing.T) {
 	}
 	if page := do(router, "GET", "/swagger/", "", "", nil); page.Code != 200 || !bytes.Contains(page.Body.Bytes(), []byte("swagger-ui")) {
 		t.Fatalf("страница Swagger: %d", page.Code)
+	}
+}
+
+// Пагинация плитки: ответ — страница с total, pages и query_ms; неверные page и limit — 400.
+func TestProviderRoutersPage(t *testing.T) {
+	router, _, _ := newTestRouter()
+	recorder := do(router, "GET", "/api/provider_routers?min_bandwidth_mbps=1000&page=2&limit=10", "", "", nil)
+	if recorder.Code != 200 {
+		t.Fatalf("код %d", recorder.Code)
+	}
+	var page struct {
+		Data  []map[string]any `json:"data"`
+		Total int64            `json:"total"`
+		Page  int              `json:"page"`
+		Limit int              `json:"limit"`
+		Pages int              `json:"pages"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 25 || page.Page != 2 || page.Limit != 10 || page.Pages != 3 || len(page.Data) != 1 {
+		t.Fatalf("страница: %+v", page)
+	}
+	for _, url := range []string{"/api/provider_routers?page=0", "/api/provider_routers?limit=101", "/api/provider_routers?limit=abc"} {
+		if code := do(router, "GET", url, "", "", nil).Code; code != 400 {
+			t.Errorf("%s: %d, ожидался 400", url, code)
+		}
+	}
+}
+
+// Лента сессии: POST создаёт набор из 100 карточек, GET с session и position — карточка с номером,
+// после 100-й — новый набор (batch = 2) и снова номер 1.
+func TestFeedSession(t *testing.T) {
+	router, _, _ := newTestRouter()
+	recorder := do(router, "POST", "/api/provider_routers/feed/session", "", "", nil)
+	if recorder.Code != 201 {
+		t.Fatalf("POST session: %d", recorder.Code)
+	}
+	var session struct {
+		Session string `json:"session"`
+		Size    int    `json:"size"`
+		Batch   int    `json:"batch"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &session); err != nil || session.Session == "" || session.Size != 100 || session.Batch != 1 {
+		t.Fatalf("сессия: %+v %v", session, err)
+	}
+	type feedItem struct {
+		FeedPosition int `json:"feed_position"`
+		FeedSize     int `json:"feed_size"`
+		FeedBatch    int `json:"feed_batch"`
+	}
+	get := func(position string) feedItem {
+		recorder := do(router, "GET", "/api/provider_routers/feed?session="+session.Session+"&position="+position, "", "", nil)
+		if recorder.Code != 200 {
+			t.Fatalf("GET position=%s: %d", position, recorder.Code)
+		}
+		var item feedItem
+		_ = json.Unmarshal(recorder.Body.Bytes(), &item)
+		return item
+	}
+	if item := get("37"); item.FeedPosition != 37 || item.FeedSize != 100 || item.FeedBatch != 1 {
+		t.Fatalf("карточка 37: %+v", item)
+	}
+	if item := get("101"); item.FeedPosition != 1 || item.FeedBatch != 2 {
+		t.Fatalf("после 100-й ожидался новый набор: %+v", item)
+	}
+	if code := do(router, "GET", "/api/provider_routers/feed?session=abc&position=0", "", "", nil).Code; code != 400 {
+		t.Errorf("position=0: %d, ожидался 400", code)
 	}
 }

@@ -62,6 +62,27 @@ type ProviderRouterFeedItem struct {
 	IsLiked       int        `json:"is_liked"`
 	CreatorName   string     `json:"creator_name"`
 	PublishedAt   *time.Time `json:"published_at"`
+	// Лента сессии из Redis (параметр session): номер карточки 1..100 в наборе, размер и номер набора
+	FeedPosition int `json:"feed_position,omitempty"`
+	FeedSize     int `json:"feed_size,omitempty"`
+	FeedBatch    int `json:"feed_batch,omitempty"`
+}
+
+// ProviderRouterListPage — страница плитки: элементы, всего записей по фильтру и время запросов к БД.
+type ProviderRouterListPage struct {
+	Data    []ProviderRouterListItem `json:"data"`
+	Total   int64                    `json:"total"`    // всего записей по фильтру
+	Page    int                      `json:"page"`     // номер страницы, с 1
+	Limit   int                      `json:"limit"`    // записей на странице
+	Pages   int                      `json:"pages"`    // всего страниц
+	QueryMs float64                  `json:"query_ms"` // время запросов к БД (COUNT и выборка страницы), мс
+}
+
+// ProviderRouterFeedSession — лента сессии: 100 случайных неповторяющихся карточек в Redis.
+type ProviderRouterFeedSession struct {
+	Session string `json:"session"` // ключ сессии (без авторизации)
+	Size    int    `json:"size"`    // карточек в наборе
+	Batch   int    `json:"batch"`   // номер набора: после просмотра 100 карточек формируется следующий
 }
 
 // ProviderRouterDraft — черновик или результат создания/публикации/удаления.

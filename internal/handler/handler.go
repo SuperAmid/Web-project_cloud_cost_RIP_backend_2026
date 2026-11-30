@@ -23,10 +23,11 @@ type Handler struct {
 	users     ProviderRouterUserRepository
 	tokens    *auth.Manager
 	blacklist TokenBlacklist
+	feed      FeedStore // лента сессии в Redis; nil — лента только по id
 }
 
-func New(repo ProviderRouterRepository, users ProviderRouterUserRepository, tokens *auth.Manager, blacklist TokenBlacklist) *Handler {
-	return &Handler{repo: repo, users: users, tokens: tokens, blacklist: blacklist}
+func New(repo ProviderRouterRepository, users ProviderRouterUserRepository, tokens *auth.Manager, blacklist TokenBlacklist, feed FeedStore) *Handler {
+	return &Handler{repo: repo, users: users, tokens: tokens, blacklist: blacklist, feed: feed}
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
@@ -98,6 +99,19 @@ func optionalNonNegativeInt(r *http.Request, name string) (*int, error) {
 		return nil, fmt.Errorf("%s должен быть неотрицательным целым числом", name)
 	}
 	return &value, nil
+}
+
+// intInRange — целый query-параметр в диапазоне [min, max]; пусто — def.
+func intInRange(r *http.Request, name string, def, min, max int) (int, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get(name))
+	if raw == "" {
+		return def, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < min || value > max {
+		return 0, fmt.Errorf("%s должен быть целым числом от %d до %d", name, min, max)
+	}
+	return value, nil
 }
 
 func boolToInt(value bool) int {

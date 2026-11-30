@@ -9,7 +9,7 @@ import (
 	"provider_routers/internal/handler"
 )
 
-// NewRouter — 10 методов API под /api и Swagger UI под /swagger/.
+// NewRouter — 11 методов API под /api и Swagger UI под /swagger/.
 // Гостю доступно только чтение (список и лента), остальное — после входа (JWT).
 func NewRouter(h *handler.Handler) http.Handler {
 	mux := http.NewServeMux()
@@ -17,6 +17,7 @@ func NewRouter(h *handler.Handler) http.Handler {
 	// Домен маршрутизатора (услуги)
 	mux.HandleFunc("GET /api/provider_routers", h.GetProviderRouters)                                // список с фильтром
 	mux.HandleFunc("GET /api/provider_routers/feed", h.GetProviderRouterFeed)                        // лента
+	mux.HandleFunc("POST /api/provider_routers/feed/session", h.CreateProviderRouterFeedSession)     // лента сессии в Redis
 	mux.HandleFunc("GET /api/provider_routers/draft", h.RequireUser(h.GetProviderRouterDraft))       // черновик
 	mux.HandleFunc("POST /api/provider_routers", h.RequireUser(h.CreateProviderRouter))              // создание + фото и видео
 	mux.HandleFunc("PUT /api/provider_routers/{id}/publish", h.RequireUser(h.PublishProviderRouter)) // публикация

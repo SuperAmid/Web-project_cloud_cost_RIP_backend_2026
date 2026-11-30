@@ -13,7 +13,8 @@ import (
 // ProviderRouterRepository — интерфейс домена маршрутизаторов (/api/provider_routers).
 // Обработчики зависят от интерфейса, реализация — *repository.Repository.
 type ProviderRouterRepository interface {
-	ListProviderRouters(filter repository.ProviderRouterFilter) ([]ds.ProviderRouter, error)
+	ListProviderRouters(filter repository.ProviderRouterFilter) ([]ds.ProviderRouter, int64, error)
+	RandomPublishedIDs(n int) ([]uint, error)
 	GetFeedProviderRouter(id *uint, next bool) (ds.ProviderRouter, error)
 	GetDraftProviderRouter(userID uint) (ds.ProviderRouter, error)
 	CreateDraftProviderRouter(ctx context.Context, userID uint, name string, image, video *multipart.FileHeader) (ds.ProviderRouter, error)
@@ -30,6 +31,12 @@ type TokenBlacklist interface {
 	IsJWTBlacklisted(ctx context.Context, token string) (bool, error)
 }
 
+// FeedStore — лента сессии в Redis: 100 случайных id маршрутизаторов на сессию.
+type FeedStore interface {
+	SaveFeed(ctx context.Context, session string, ids []uint, batch int, ttl time.Duration) error
+	FeedID(ctx context.Context, session string, position int) (id uint, size, batch int, err error)
+}
+
 // ProviderRouterUserRepository — интерфейс домена пользователей (/api/provider_router_users).
 type ProviderRouterUserRepository interface {
 	CreateProviderRouterUser(user *ds.ProviderRouterUser) error
@@ -40,4 +47,5 @@ var (
 	_ ProviderRouterRepository     = (*repository.Repository)(nil)
 	_ ProviderRouterUserRepository = (*repository.Repository)(nil)
 	_ TokenBlacklist               = (*redis.Client)(nil)
+	_ FeedStore                    = (*redis.Client)(nil)
 )
