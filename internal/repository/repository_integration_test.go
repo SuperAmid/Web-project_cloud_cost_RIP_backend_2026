@@ -132,14 +132,17 @@ func TestForeignRecordsAndFilter(t *testing.T) {
 		t.Fatalf("чужую запись удалять нельзя: %v", err)
 	}
 	min, max := 5000, 500000
-	items, err := repo.ListProviderRouters(ProviderRouterFilter{MinBandwidthMbps: &min, MaxCostRub: &max})
+	items, total, err := repo.ListProviderRouters(ProviderRouterFilter{MinBandwidthMbps: &min, MaxCostRub: &max})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 1 || items[0].Name != "North Ring Hub" {
-		t.Fatalf("фильтр в БД вернул %d записей: %+v", len(items), items)
+	if len(items) != 1 || total != 1 || items[0].Name != "North Ring Hub" {
+		t.Fatalf("фильтр в БД вернул %d записей (total %d): %+v", len(items), total, items)
 	}
-	all, _ := repo.ListProviderRouters(ProviderRouterFilter{})
+	all, allTotal, _ := repo.ListProviderRouters(ProviderRouterFilter{})
+	if page, _, _ := repo.ListProviderRouters(ProviderRouterFilter{Limit: 1, Offset: 1}); len(page) != 1 || allTotal < 2 || page[0].ID != all[1].ID {
+		t.Fatalf("LIMIT 1 OFFSET 1 должен вернуть вторую запись: %+v", page)
+	}
 	last := all[len(all)-1].ID
 	next, err := repo.GetFeedProviderRouter(&last, true)
 	if err != nil || next.ID != all[0].ID {
