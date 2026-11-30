@@ -19,6 +19,9 @@ type Config struct {
 	RedisPassword  string
 	JWTSecret      string        // секрет подписи JWT (HS256)
 	JWTTTL         time.Duration // время жизни токена
+	BundleDir      string        // ЛР7: собранный фронтенд (npm run build), который отдаёт веб-сервис
+	TLSCert        string        // ЛР7: сертификат и ключ mkcert; если файлов нет — сервер работает по HTTP
+	TLSKey         string
 }
 
 func FromEnv() Config {
@@ -34,6 +37,9 @@ func FromEnv() Config {
 		RedisPassword:  envOr("REDIS_PASSWORD", "provider_routers_redis_password"),
 		JWTSecret:      envOr("JWT_SECRET", "provider_routers_dev_jwt_secret"),
 		JWTTTL:         durationOr("JWT_TTL", time.Hour),
+		BundleDir:      envOr("BUNDLE_DIR", "bundle"),
+		TLSCert:        envOr("TLS_CERT", "cert.crt"),
+		TLSKey:         envOr("TLS_KEY", "cert.key"),
 	}
 }
 

@@ -31,6 +31,29 @@ API: `http://localhost:8080/api`. PostgreSQL: `localhost:5433`, БД `provider_r
 
 Коллекция запросов: `docs/postman/provider_routers_lab4.postman_collection.json` (импортируется и в Postman, и в Insomnia) — 10 запросов по числу методов, переменных нет: адрес, id и значение токена прописаны явно, в каждом запросе заголовок `Authorization: Bearer <значение JWT>`. Диаграммы в одном файле StarUML `docs/provider_routers.mdj`: классов (`docs/provider_routers.png`), последовательности бизнес-процесса создателя: вход, список, добавление, черновик, публикация, лента, лайк, выход (`docs/provider_routers-sequence.png`), ER (`docs/provider_routers-er.png`).
 
+## ЛР7: ветка `bundle` — веб-сервис отдаёт собранный фронтенд
+
+В этой ветке отдельный сервер фронтенда не нужен: собранный bundle React-приложения (итоговые `js`, `css`, `index.html`, manifest и Service Worker PWA) лежит в папке `bundle/`, и веб-сервис на Go отдаёт его вместе с API (`internal/api/bundle.go`):
+
+| Адрес | Что отвечает |
+|---|---|
+| `/api/...`, `/swagger/...` | методы веб-сервиса |
+| `/provider-media/...` | обратный прокси в MinIO (изображения и видео) |
+| файл из `bundle/` | сам файл |
+| любой другой адрес | `bundle/index.html` — страницы SPA разбирает react-router |
+
+Как обновить bundle (в репозитории фронтенда, ветка `pwa`):
+
+```bash
+npm run build                                   # → dist/
+# скопировать содержимое dist/ в папку bundle/ этого репозитория (исходники фронтенда не нужны)
+xcopy /E /I /Y dist ..\Web-project_cloud_cost_RIP_backend_2026\bundle      # Windows
+```
+
+Запуск: `docker compose up -d`, `go run .` → приложение `http://localhost:8080`, с телефона — `http://<IP ноутбука>:8080`.
+
+HTTPS: если в корне проекта лежат `cert.crt` и `cert.key` (`mkcert create-cert --domains localhost,127.0.0.1,<IP ноутбука>`), сервер работает по `https://`. Ключи в git не попадают (`.gitignore`). Пути можно задать переменными `TLS_CERT`, `TLS_KEY`, папку bundle — `BUNDLE_DIR`.
+
 ## Тесты
 
 | Команда | Что проверяет | Нужен Docker |

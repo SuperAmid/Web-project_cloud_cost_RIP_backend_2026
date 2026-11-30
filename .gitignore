@@ -10,3 +10,8 @@ __pycache__/
 *.pyc
 .idea/
 .vscode/
+
+# HTTPS: ключи и сертификаты mkcert в репозиторий не выкладываются
+*.key
+*.crt
+*.pem

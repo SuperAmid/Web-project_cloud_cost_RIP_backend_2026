@@ -6,6 +6,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"provider_routers/internal/api"
@@ -54,11 +55,22 @@ func main() {
 	}
 
 	tokens := auth.NewManager(cfg.JWTSecret, cfg.JWTTTL)
+	// ЛР7 (ветка bundle): кроме API веб-сервис отдаёт собранный фронтенд из папки bundle
 	server := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           api.NewRouter(handler.New(repo, repo, tokens, blacklist)),
+		Handler:           api.WithBundle(api.NewRouter(handler.New(repo, repo, tokens, blacklist)), cfg.BundleDir, cfg.MinioEndpoint),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	log.Printf("provider_routers API (ЛР4) слушает http://localhost%s/api, Swagger: http://localhost%s/swagger/", cfg.Addr, cfg.Addr)
+	// HTTPS, если рядом лежат сертификат и ключ (mkcert create-cert, см. README)
+	if fileExists(cfg.TLSCert) && fileExists(cfg.TLSKey) {
+		log.Printf("provider_routers слушает https://localhost%s (фронтенд), /api, /swagger/", cfg.Addr)
+		log.Fatal(server.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey))
+	}
+	log.Printf("provider_routers слушает http://localhost%s (фронтенд), /api, /swagger/", cfg.Addr)
 	log.Fatal(server.ListenAndServe())
+}
+
+func fileExists(name string) bool {
+	info, err := os.Stat(name)
+	return err == nil && !info.IsDir()
 }
